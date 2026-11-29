@@ -26,7 +26,8 @@ export default () => {
             localTtlSeconds: parseInt(getEnv('REDIS_LOCAL_TTL', missingVars), 10),
             snapshotTtlSeconds: parseInt(getEnv('REDIS_SNAPSHOT_TTL', missingVars), 10),
             itemTtlSeconds: parseInt(getEnv('REDIS_ITEM_TTL', missingVars), 10),
-            pageTtlSeconds: parseInt(getEnv('REDIS_PAGE_TTL', missingVars), 10)
+            pageTtlSeconds: parseInt(getEnv('REDIS_PAGE_TTL', missingVars), 10),
+            backpressureLimit: parseInt(getEnv('REDIS_BACKPRESSURE_LIMIT', missingVars), 50000)
         },
         i18n: {
             defaultLanguage: getEnv('DEFAULT_LANGUAGE', missingVars),
