@@ -90,19 +90,19 @@
 
    ```mermaid
    flowchart TD
-      Client["HTTP Clients"] --> Primary["Cluster Primary (PID: Main)\nNo NestJS HTTP / No DB Pool"]
+      Client["HTTP Clients"] --> Primary["Cluster Primary (PID: Main)<br/>No NestJS HTTP / No DB Pool"]
 
-      Primary -->|Forks N API Workers\nAPP_ROLE=api| API1["Worker 1 (HTTP + Producers + BullBoard)"]
-      Primary -->|Round-Robin Socket| API2["Worker 2 (HTTP + Producers + BullBoard)"]
-      Primary -->|...| APIN["Worker N (HTTP + Producers + BullBoard)"]
+      Primary -->|"Forks N API Workers<br/>APP_ROLE=api"| API1["Worker 1 (HTTP + Producers + BullBoard)"]
+      Primary -->|"Round-Robin Socket"| API2["Worker 2 (HTTP + Producers + BullBoard)"]
+      Primary -->|"..."| APIN["Worker N (HTTP + Producers + BullBoard)"]
 
-      Primary -->|Forks 1 Dedicated Worker\nAPP_ROLE=worker| QWorker["Queue Worker Process\n(BullMQ Consumers Only)"]
+      Primary -->|"Forks 1 Dedicated Worker<br/>APP_ROLE=worker"| QWorker["Queue Worker Process<br/>(BullMQ Consumers Only)"]
 
-      API1 & API2 & APIN -->|Enqueue Jobs + L2 Cache| Redis[("Redis (Queues, Locks, Pub/Sub, Cache)")]
-      API1 & API2 & APIN -->|Queries / Mutations| Mongo[("MongoDB")]
+      API1 & API2 & APIN -->|"Enqueue Jobs + L2 Cache"| Redis[("Redis (Queues, Locks, Pub/Sub, Cache)")]
+      API1 & API2 & APIN -->|"Queries / Mutations"| Mongo[("MongoDB")]
 
-      QWorker -->|Consume & Retry / DLQ| Redis
-      QWorker -->|Send Emails| Providers["SES -> SendGrid -> Mailgun"]
+      QWorker -->|"Consume & Retry / DLQ"| Redis
+      QWorker -->|"Send Emails"| Providers["SES -> SendGrid -> Mailgun"]
    ```
 
    **Why this topology works best**:
