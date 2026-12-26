@@ -12,48 +12,74 @@ The job queue system is built on **NestJS** and **BullMQ** (powered by Redis). I
 
 ```mermaid
 flowchart TD
-    Client["Client / Load Test"] -->|POST /queue/load-test| SC["SystemController.seedMassiveLoad()"]
-    
-    subgraph Ingestion & Idempotency
-        SC -->|Checks backpressure| BP{"Waiting jobs > 50,000?"}
-        BP -->|Yes| Pause["Pause seeder for 2s"]
+    Client["Client / Load Test"] -->|"POST /queue/load-test"| SC["SystemController.seedMassiveLoad()"]
+
+    subgraph Ingestion["Ingestion & Idempotency"]
+        BP{"Waiting jobs > 50,000?"}
+        Pause["Pause seeder for 2s"]
+        Pipe["Redis Pipeline: SET lockKey 1 EX ttl NX"]
+        AddBulk["Queue.addBulk()"]
+        Skip["Drop duplicate job"]
+
+        BP -->|"Yes"| Pause
         Pause --> BP
-        BP -->|No| Pipe["Redis Pipeline: SET lockKey 1 EX ttl NX"]
-        Pipe -->|Acquired lock| AddBulk["Queue.addBulk()"]
-        Pipe -->|Duplicate lock exists| Skip["Drop duplicate job"]
+        BP -->|"No"| Pipe
+        Pipe -->|"Acquired lock"| AddBulk
+        Pipe -->|"Duplicate lock exists"| Skip
     end
 
-    subgraph Queues in Redis
-        AddBulk -->|10% critical| QC[("email-critical\nConc: 10, Limit: 100/s")]
-        AddBulk -->|45% normal| QN[("email-normal\nConc: 30, Limit: 50/s")]
-        AddBulk -->|45% bulk| QB[("email-bulk\nConc: 100, Limit: 2000/s")]
-        QR[("email-retry\nConc: 30, Priority isolated")]
-        QDLQ[("email-dlq\nPassive storage")]
+    subgraph Queues["Queues in Redis"]
+        QC[("email-critical<br/>Conc: 10, Limit: 100/s")]
+        QN[("email-normal<br/>Conc: 30, Limit: 50/s")]
+        QB[("email-bulk<br/>Conc: 100, Limit: 2000/s")]
+        QR[("email-retry<br/>Conc: 30, Priority isolated")]
+        QDLQ[("email-dlq<br/>Passive storage")]
     end
 
-    subgraph Worker & Processor Layer
-        QC --> WC["Critical Worker"]
-        QN --> WN["Normal Worker"]
-        QB --> WB["Bulk Worker"]
-        QR --> WR["Retry Worker"]
-        
-        WC & WN & WB & WR --> EP["EmailProcessor.process()"]
-        EP --> ESS["EmailSenderService.sendEmail()"]
+    subgraph Workers["Worker & Processor Layer"]
+        WC["Critical Worker"]
+        WN["Normal Worker"]
+        WB["Bulk Worker"]
+        WR["Retry Worker"]
+        EP["EmailProcessor.process()"]
+        ESS["EmailSenderService.sendEmail()"]
+
+        WC & WN & WB & WR --> EP
+        EP --> ESS
     end
 
-    subgraph Provider Fallback & Circuit Breaker
-        ESS --> P1["1. SES (20% err)"]
-        P1 -->|Fails 3x: Trip Circuit 15s| P2["2. Sendgrid (10% err)"]
-        P2 -->|Fails 3x: Trip Circuit 15s| P3["3. Mailgun (5% err)"]
+    subgraph Fallback["Provider Fallback & Circuit Breaker"]
+        P1["1. SES (20% err)"]
+        P2["2. Sendgrid (10% err)"]
+        P3["3. Mailgun (5% err)"]
+
+        P1 -->|"Fails 3x: Trip Circuit 15s"| P2
+        P2 -->|"Fails 3x: Trip Circuit 15s"| P3
     end
 
-    subgraph Error Handling & DLQ
-        P3 -->|All providers down / Outage| WF["worker.on('failed')"]
-        WF -->|Outage detected| PauseQ["Queue.pause() for 15s"]
-        WF -->|Transient error & attempts < 5| QR
-        WF -->|Permanent bounce OR attempts >= 5| QDLQ
-        QDLQ -.->|Manual replay via /dlq/replay| AddBulk
+    subgraph ErrorHandling["Error Handling & DLQ"]
+        WF["worker.on('failed')"]
+        PauseQ["Queue.pause() for 15s"]
+
+        WF -->|"Outage detected"| PauseQ
     end
+
+    SC -->|"Checks backpressure"| BP
+
+    AddBulk -->|"10% critical"| QC
+    AddBulk -->|"45% normal"| QN
+    AddBulk -->|"45% bulk"| QB
+
+    QC --> WC
+    QN --> WN
+    QB --> WB
+    QR --> WR
+
+    ESS --> P1
+    P3 -->|"All providers down / Outage"| WF
+    WF -->|"Transient error & attempts &lt; 5"| QR
+    WF -->|"Permanent bounce OR attempts >= 5"| QDLQ
+    QDLQ -.->|"Manual replay via /dlq/replay"| AddBulk
 ```
 
 ---

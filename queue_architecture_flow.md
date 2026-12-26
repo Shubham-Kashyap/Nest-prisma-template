@@ -151,3 +151,67 @@ To maintain a clean separation of concerns, developer-facing settings are split:
    Adjust worker concurrency and global rate-limiting throttling settings per queue.
 2. **Global & Resilience Settings (`src/config/bullmq.ts`)**:
    Centralize Redis connection parameters, job lifecycle retention durations, and circuit breaker metrics (`MAX_FAILURES` and `CIRCUIT_OPEN_DURATION_MS`).
+
+---
+
+## 3. Redis Key Namespaces and Naming
+
+There are two independent key namespaces in the current implementation. Seeing both `bull:*` and `idempotency:*` keys in Redis is expected.
+
+### A. BullMQ-managed keys
+
+BullMQ uses `bull` as its default key prefix. This project does not currently override the BullMQ `prefix` option in `src/config/bullmq.ts` or in its direct `Queue` and `Worker` constructors. A queue named `email-bulk` therefore has keys in the form:
+
+```text
+bull:email-bulk:<bullmq-key>
+```
+
+For example, the queue's waiting, active, completed, failed, delayed, metadata, and event data are represented by BullMQ-managed keys under that queue namespace. The exact suffixes are BullMQ implementation details and can vary by BullMQ version; applications should manage queue state through BullMQ APIs rather than modifying these keys directly.
+
+The queue name is not the Redis prefix. `email-critical`, `email-normal`, `email-bulk`, `email-retry`, and `email-dlq` are queue names; `bull` is the prefix shared by those queues.
+
+### B. Application-managed idempotency keys
+
+`EmailProducer` creates its own Redis keys, independently of BullMQ:
+
+```text
+idempotency:email:<emailType-or-default>:<userId-or-recipient>
+```
+
+It creates these using `SET <key> 1 EX <ttl> NX`. `NX` ensures that only one concurrent producer acquires a given key; `EX` expires the lock after its configured TTL. `enqueueBulk()` pipelines these lock commands, then calls BullMQ `addBulk()` for the jobs whose locks were acquired.
+
+The TTL comes from the enqueue option when provided, otherwise from `TTL_MAP` in `src/constants/queue.ts`. A custom idempotency prefix does not automatically change or configure BullMQ keys, and changing the BullMQ prefix does not automatically change these idempotency keys.
+
+The load-test payload does not provide `userId`, so its idempotency identifier is the generated recipient address. The test also supplies a unique `jobId`; this is separate from the idempotency key. A job ID prevents duplicate BullMQ jobs in a queue, whereas the idempotency key is an application-level lock.
+
+### C. Redis cache prefix is a third, separate setting
+
+`REDIS_KEY_PREFIX` is used by the application's cache `RedisService`. It is not the BullMQ prefix and is not applied to the direct `ioredis` calls used for email idempotency. Do not assume changing `REDIS_KEY_PREFIX` will rename either BullMQ or email idempotency keys.
+
+### D. Recommended naming convention
+
+For multiple applications or environments sharing one Redis deployment, use an explicit application-and-environment namespace, for example:
+
+```text
+BullMQ prefix:       nest-prisma-template:prod:bull
+Idempotency prefix:  nest-prisma-template:prod:idempotency:email
+```
+
+Use the corresponding `dev`, `test`, or staging namespace outside production. Keep queue names stable and descriptive (`email-bulk`, etc.), and keep environment names in the shared prefix so that deployments cannot accidentally consume or clear another environment's jobs. Avoid putting credentials or unnecessary personal data in key names. Where the recipient is used as the idempotency identifier, consider using a stable user ID or a one-way digest instead, provided that it preserves the intended deduplication semantics.
+
+### E. How to customize the namespaces safely
+
+1. Add an explicit BullMQ `prefix` to the shared BullMQ configuration in `src/config/bullmq.ts`. Use BullMQ's `prefix` option; do **not** set ioredis `keyPrefix` on the Redis connection used by BullMQ. BullMQ constructs and accesses its own related keys, and an ioredis-level rewrite can make those keys inconsistent.
+2. Make every BullMQ object use the same prefix: the Nest `BullModule.forRoot()` configuration and each direct `new Queue()` / `new Worker()` in `src/modules/queue/core/worker.factory.ts` and `src/modules/queue/services/dlq-replay.service.ts`. Also cover dynamically created queues used for circuit-breaker pause/resume and DLQ replay. A mismatch can make producers, workers, and management services appear to use different queues.
+3. Give application-managed idempotency keys a separate explicit prefix in `EmailProducer.enqueue()` and `EmailProducer.enqueueBulk()`. Update the `SCAN MATCH` pattern in `EmailProducer.clearAll()` to match that prefix; otherwise queue cleanup and lock cleanup will target different namespaces.
+4. Verify the active namespace with Redis `SCAN` and Bull Board, and check TTLs on idempotency locks. Prefer `SCAN` over `KEYS` on a live Redis instance.
+5. Plan a namespace change as a migration, not a rename. Existing Redis keys are not renamed when configuration changes. First stop or pause producers, then drain/process the old queues or deliberately keep workers on the old namespace until they are empty. Account for the longest outstanding idempotency TTL before switching producers if duplicate suppression must remain continuous. Only remove old keys after confirming they are no longer needed.
+
+Do not delete BullMQ's internal keys individually or use `FLUSHDB` to clear queues. Use BullMQ queue operations and this application's queue-management endpoints instead. These operations affect jobs and locks, so only run destructive queue cleanup in the intended environment.
+
+### F. Important load-test and cleanup caveats
+
+- The current load-test batch size in `src/modules/system/system.controller.ts` is `10`. Any other batch-size figure in documentation should be treated as stale until reconciled with the code.
+- The `clearAll()` method scans and deletes all keys matching its idempotency pattern, not only locks created by the current load-test run. A shared Redis database makes environment-specific namespaces especially important before invoking cleanup.
+- A lock is acquired before the queue add occurs. If queue insertion fails after lock acquisition, the lock remains until its TTL expires; a retry using the same idempotency identity can therefore be skipped temporarily.
+- Jobs, idempotency locks, and cache entries have different ownership and expiration rules. Inspect the appropriate namespace and use the owning service/API when diagnosing or cleaning up each type.

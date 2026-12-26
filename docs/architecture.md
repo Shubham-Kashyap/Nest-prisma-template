@@ -12,7 +12,7 @@ flowchart TD
         LoadTestHarness["Load Testing Client"]
     end
 
-    subgraph Entrypoint ["NestJS Gateway & Middleware"]
+    subgraph Entrypoint["NestJS Gateway & Middleware"]
         HTTPGateway["Express HTTP Gateway (Port 8000)"]
         Swagger["Swagger UI (Tiered: Admin / Web / System)"]
         BullBoardUI["Bull-Board UI (/admin/queues)"]
@@ -21,33 +21,33 @@ flowchart TD
         ExcFilter["AllExceptionsFilter"]
     end
 
-    subgraph ApplicationModules ["Modular Domain Services"]
-        WebMod["WebModule\n(Auth, Products, Cart, Order, User)"]
-        AdminMod["AdminModule\n(Auth, Products, User)"]
-        SysMod["SystemModule\n(Health Probes, Queue Ops)"]
-        QueueMod["QueueModule\n(Producers, Workers, Services)"]
+    subgraph ApplicationModules["Modular Domain Services"]
+        WebMod["WebModule<br/>(Auth, Products, Cart, Order, User)"]
+        AdminMod["AdminModule<br/>(Auth, Products, User)"]
+        SysMod["SystemModule<br/>(Health Probes, Queue Ops)"]
+        QueueMod["QueueModule<br/>(Producers, Workers, Services)"]
     end
 
-    subgraph CachingLayer ["Caching Subsystem"]
+    subgraph CachingLayer["Caching Subsystem"]
         HybridCache["HybridCacheService (L1 Memory / L2 Redis)"]
         PageCache["PaginationSnapshotService"]
         RedisSvc["RedisService (ioredis)"]
     end
 
-    subgraph DataStorage ["Data & Message Stores"]
+    subgraph DataStorage["Data & Message Stores"]
         MongoDB[("MongoDB (Prisma ORM)")]
-        Redis[( "Redis (Queue Engine & Cache Storage)")]
+        Redis[("Redis (Queue Engine & Cache Storage)")]
     end
 
-    subgraph QueueWorkers ["BullMQ Worker Fleet"]
+    subgraph QueueWorkers["BullMQ Worker Fleet"]
         CriticalWorker["Critical Worker (Conc: 10)"]
         NormalWorker["Normal Worker (Conc: 30)"]
         BulkWorker["Bulk Worker (Conc: 100)"]
         RetryWorker["Retry Worker (Conc: 30)"]
     end
 
-    subgraph NotificationEngine ["Resilient Notification Subsystem"]
-        EmailService["EmailSenderService\n(Circuit Breaker + Fallback)"]
+    subgraph NotificationEngine["Resilient Notification Subsystem"]
+        EmailService["EmailSenderService<br/>(Circuit Breaker + Fallback)"]
         SES["AWS SES"]
         SendGrid["SendGrid"]
         Mailgun["Mailgun"]
@@ -56,18 +56,18 @@ flowchart TD
     Clients --> HTTPGateway
     HTTPGateway --> LoggingInter --> RespInter --> ExcFilter
     RespInter --> ApplicationModules
-    
+
     WebMod & AdminMod --> MongoDB
     WebMod & AdminMod --> CachingLayer
     CachingLayer --> Redis
-    
+
     SysMod & WebMod --> QueueMod
-    QueueMod -->|Enqueue with Idempotency| Redis
+    QueueMod -->|"Enqueue with Idempotency"| Redis
     Redis --> QueueWorkers
     QueueWorkers --> EmailService
     EmailService --> SES
-    SES -.->|Failover| SendGrid
-    SendGrid -.->|Failover| Mailgun
+    SES -.->|"Failover"| SendGrid
+    SendGrid -.->|"Failover"| Mailgun
 ```
 
 ---
@@ -112,42 +112,48 @@ The application enforces a 4-tier layered architecture:
 ## 3. Module Hierarchy & Dependencies
 
 ```mermaid
-graph TD
+flowchart TD
     AppModule["AppModule (Root)"]
-    
+
+    subgraph WebModuleScope["Web Module"]
+        WebModule["WebModule"]
+        WebModule --> WebAuth["AuthModule"]
+        WebModule --> WebUser["UserModule"]
+        WebModule --> WebProducts["ProductsModule"]
+        WebModule --> WebCart["CartModule"]
+        WebModule --> WebOrder["OrderModule"]
+        WebModule --> WebSpecs["SpecificationsModule"]
+    end
+
+    subgraph AdminModuleScope["Admin Module"]
+        AdminModule["AdminModule"]
+        AdminModule --> AdminAuth["AuthModule"]
+        AdminModule --> AdminUser["UserModule"]
+        AdminModule --> AdminProducts["ProductsModule"]
+    end
+
+    subgraph SystemModuleScope["System Module"]
+        SystemModule["SystemModule"]
+        SystemModule --> HealthModule["Terminus Health Probes"]
+        SystemModule --> SystemController["Queue Controls & Load Test"]
+    end
+
+    subgraph QueueModuleScope["Queue Module"]
+        QueueModule["QueueModule"]
+        QueueModule --> EmailProducer["EmailProducer"]
+        QueueModule --> EmailSenderService["EmailSenderService"]
+        QueueModule --> DlqReplayService["DlqReplayService"]
+        QueueModule --> WorkerFactory["WorkerFactory"]
+        QueueModule --> BullBoardModule["BullBoardModule"]
+    end
+
+    SharedModule["SharedModule"]
+
     AppModule --> WebModule
     AppModule --> AdminModule
     AppModule --> SystemModule
     AppModule --> QueueModule
     AppModule --> SharedModule
-    
-    subgraph WebModuleScope [Web Module]
-        WebModule --> WebAuth[AuthModule]
-        WebModule --> WebUser[UserModule]
-        WebModule --> WebProducts[ProductsModule]
-        WebModule --> WebCart[CartModule]
-        WebModule --> WebOrder[OrderModule]
-        WebModule --> WebSpecs[SpecificationsModule]
-    end
-
-    subgraph AdminModuleScope [Admin Module]
-        AdminModule --> AdminAuth[AuthModule]
-        AdminModule --> AdminUser[UserModule]
-        AdminModule --> AdminProducts[ProductsModule]
-    end
-
-    subgraph SystemModuleScope [System Module]
-        SystemModule --> HealthModule[Terminus Health Probes]
-        SystemModule --> SystemController[Queue Controls & Load Test]
-    end
-
-    subgraph QueueModuleScope [Queue Module]
-        QueueModule --> EmailProducer
-        QueueModule --> EmailSenderService
-        QueueModule --> DlqReplayService
-        QueueModule --> WorkerFactory
-        QueueModule --> BullBoardModule
-    end
 ```
 
 ---
